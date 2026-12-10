@@ -4,7 +4,7 @@ import { link, lstat, mkdir, open, readdir, stat, unlink } from 'node:fs/promise
 import { join } from 'node:path';
 import { DIGEST_PATTERN, reject, sha256 } from '../capture/layout.mjs';
 
-const NAMESPACES = new Set(['captures', 'capsules', 'pins']);
+const NAMESPACES = new Set(['captures', 'capsules', 'pins', 'credentials', 'versions', 'grants']);
 
 function folderPath(casePath, namespace) {
   if (!NAMESPACES.has(namespace)) {
@@ -46,8 +46,14 @@ export async function readBounded(path, maxBytes, options = {}) {
       length += result.bytesRead;
     }
     const after = await file.stat();
-    if (length !== before.size || after.size !== before.size
-        || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+    // User-supplied inputs must not move while being read. Internal
+    // content-addressed objects are immutable and verified by their SHA-256
+    // address; their inode ctime can still change when a concurrent hard-link
+    // writer removes its staging name (link count), so mtime/ctime stability
+    // is only enforced for external inputs.
+    const metadataChanged = !options.internal
+      && (after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs);
+    if (length !== before.size || after.size !== before.size || metadataChanged) {
       reject('INPUT_CHANGED', 'Input changed while being read');
     }
     return buffer.subarray(0, length);

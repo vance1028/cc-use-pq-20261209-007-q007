@@ -1,5 +1,8 @@
 import { relateTimes } from './clock.mjs';
 import { cyclicHandoffs, explainCycle } from './causal-graph.mjs';
+import {
+  buildDerivationsSection, derivativeTotals, resolveDerivativePairs,
+} from '../derivative/evaluate-derivatives.mjs';
 
 function groupEndpoints(streams) {
   const byTicket = new Map();
@@ -49,7 +52,7 @@ function inspectPair(group) {
   };
 }
 
-function adjudicate(streams, ticket) {
+function adjudicate(streams, ticket, derivativeContext = null) {
   const groups = groupEndpoints(streams);
   const pairs = [];
   const candidates = [];
@@ -57,6 +60,12 @@ function adjudicate(streams, ticket) {
     const decision = inspectPair(group);
     const pair = { ...decision, ticket: group.ticket, offers: group.offer, takes: group.take };
     pairs.push(pair);
+  }
+  // Version-different pairs may be promoted to linked handoffs by scoped
+  // offline conversion credentials. Without a derivative context the
+  // original digest-equality contract is untouched.
+  resolveDerivativePairs(pairs, derivativeContext);
+  for (const pair of pairs) {
     if (pair.status === 'linked') {
       candidates.push(pair);
     }
@@ -119,14 +128,16 @@ function endpointSummary(endpoint) {
   };
 }
 
-function pairSummary(pair) {
+function pairSummary(pair, derivation = null) {
   return {
     ticket: pair.ticket,
     status: pair.status,
+    linkMode: pair.linkMode ?? 'direct',
     timing: pair.status === 'linked' ? pair.timing : null,
     shareable: pair.status === 'linked' && pair.shareable,
     offers: pair.offers.map(endpointSummary),
     takes: pair.takes.map(endpointSummary),
+    derivation,
   };
 }
 
@@ -142,10 +153,12 @@ function streamSummary(stream) {
   };
 }
 
-export function evaluateCase(streams, findings, ticket) {
-  const { pairs, cycle } = adjudicate(streams, ticket);
+export function evaluateCase(streams, findings, ticket, derivativeContext = null) {
+  const { pairs, cycle } = adjudicate(streams, ticket, derivativeContext);
   const work = collectWork(streams, pairs);
-  const handoffs = pairs.map(pairSummary);
+  const derivations = buildDerivationsSection(pairs, work, derivativeContext);
+  const derivationByTicket = new Map(derivations.map(entry => [entry.ticket, entry]));
+  const handoffs = pairs.map(pair => pairSummary(pair, derivationByTicket.get(pair.ticket) ?? null));
   const totals = {
     streams: streams.length,
     findings: findings.length,
@@ -174,9 +187,11 @@ export function evaluateCase(streams, findings, ticket) {
     schema: 'relay-audit/1',
     ...(cycle ? { cycle } : {}),
     totals,
+    derivativeTotals: derivativeTotals(derivations),
     findings,
     streams: streams.map(streamSummary),
     handoffs,
     work,
+    derivations,
   };
 }

@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mixedExample, T1, T2, LOCAL_DIGEST } from '../fixtures/synthetic.mjs';
+import {
+  restrictedDerivativeScenario, DTICKET, D1, D2, LICENSE_OLD, MATERIAL,
+} from '../fixtures/derivative.mjs';
 
 const entry = fileURLToPath(new URL('../cli/relay.mjs', import.meta.url));
 const root = await mkdtemp(join(tmpdir(), 'relay-demo-'));
@@ -50,11 +53,58 @@ try {
   assert.deepEqual(difference.onlyAfter, [inspected.handoffs[0].id]);
   assert.equal(bytes.includes(LOCAL_DIGEST), false);
 
+  // ---- Versioned handoff: different digests explained by a scoped, --------
+  // ---- offline lossless conversion credential and bilateral grants. ------
+  const derivCase = join(root, 'derivative-case');
+  const deriv = restrictedDerivativeScenario();
+  const derivFiles = {};
+  for (const [name, data] of Object.entries(deriv)) {
+    const path = join(root, 'deriv-' + name + '.json');
+    await writeFile(path, data);
+    derivFiles[name] = path;
+  }
+  const derivIngest = call('ingest', derivCase,
+    derivFiles.sender, derivFiles.receiver, derivFiles.originVersion,
+    derivFiles.consumedVersion, derivFiles.credential, derivFiles.originGrant,
+    derivFiles.consumerGrant);
+  assert.deepEqual(derivIngest.results.map(row => row.status), Array(7).fill('stored'));
+
+  const derivAudit = call('audit', derivCase);
+  assert.equal(derivAudit.findings.length, 0);
+  assert.equal(derivAudit.derivativeTotals.confirmed, 1);
+  const trace = call('derivative', derivCase, DTICKET);
+  assert.equal(trace.derivation.state, 'confirmed');
+  assert.deepEqual(trace.derivation.source, { version: '1.0.0', digest: D1, license: LICENSE_OLD });
+  assert.equal(trace.derivation.consumed.version, '2.0.0');
+  assert.equal(trace.derivation.consumed.digest, D2);
+  assert.equal(trace.work[0].assessment, 'verified-context');
+
+  const derivSeal = call('seal-derivative', derivCase);
+  assert.equal(derivSeal.receipts, 1);
+  assert.equal(derivSeal.sealed[0].level, 'minimal');
+  const derivCertPath = join(root, 'derivative-cert.json');
+  const derivCertBytes = execute('export-derivative', derivCase, derivSeal.digest);
+  await writeFile(derivCertPath, derivCertBytes);
+  for (const secret of [D1, LICENSE_OLD, '1.0.0', MATERIAL, 'upgrade-conversion-authority']) {
+    assert.equal(derivCertBytes.includes(secret), false, 'minimal derivative certificate leaks ' + secret);
+  }
+  assert.ok(derivCertBytes.includes(D2));
+  const derivVerified = call('verify-derivative', derivCertPath, derivFiles.credential);
+  assert.equal(derivVerified.receipts[0].credentialLinked, true);
+
   console.log(JSON.stringify({
     pinnedPending: pinned.handoffs[0].status,
     localAudit: live.totals,
     recipientCapsule: inspected.capsuleId,
     published: inspected.handoffs,
+    derivative: {
+      state: trace.derivation.state,
+      sourceVersion: trace.derivation.source.version,
+      consumedVersion: trace.derivation.consumed.version,
+      certificateLevel: derivSeal.sealed[0].level,
+      derivativeCapsule: derivSeal.capsuleId,
+      independentlyVerified: derivVerified.receipts[0].credentialLinked,
+    },
   }, null, 2));
 } finally {
   await rm(root, { recursive: true, force: true });

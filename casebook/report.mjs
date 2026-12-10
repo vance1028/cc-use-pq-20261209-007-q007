@@ -1,12 +1,12 @@
 import { DIGEST_PATTERN, reject } from '../capture/layout.mjs';
 import { evaluateCase } from '../reconstruction/evaluate.mjs';
-import { loadEvidence } from './intake.mjs';
+import { loadCasebook } from './evidence.mjs';
 
 const TICKET_PATTERN = /^[0-9a-f]{32}$/u;
 
 export async function auditCase(casePath) {
-  const { streams, findings } = await loadEvidence(casePath);
-  return evaluateCase(streams, findings);
+  const { streams, findings, context } = await loadCasebook(casePath);
+  return evaluateCase(streams, findings, undefined, context);
 }
 
 function includeSequence(index, stream, sequence, role) {
@@ -49,8 +49,8 @@ export async function inspectTicket(casePath, ticket) {
   if (typeof ticket !== 'string' || !TICKET_PATTERN.test(ticket)) {
     reject('TICKET_ID', 'Expected a lowercase 16-byte ticket identifier');
   }
-  const { streams, findings } = await loadEvidence(casePath);
-  const report = evaluateCase(streams, findings, ticket);
+  const { streams, findings, context } = await loadCasebook(casePath);
+  const report = evaluateCase(streams, findings, ticket, context);
   const handoff = report.handoffs.find(entry => entry.ticket === ticket);
   if (!handoff) {
     return { ticket, status: 'not-observed', findings: report.findings };

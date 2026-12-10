@@ -14,7 +14,10 @@ function projectHandoffs(report) {
   }
   const publicHandoffs = [];
   for (const handoff of report.handoffs) {
-    if (handoff.status !== 'linked' || !handoff.shareable) {
+    // The original capsule contract describes one shared artifact digest per
+    // handoff. Version-different (derived) handoffs are published only by
+    // seal-derivative with their own scoped disclosure envelope.
+    if (handoff.status !== 'linked' || !handoff.shareable || handoff.linkMode === 'derived') {
       continue;
     }
     const artifact = handoff.offers[0].artifact;
